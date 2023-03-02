@@ -120,11 +120,21 @@ func contains(ifaces []Interface, iface Interface) int {
 	return -1
 }
 
+// center pads s with spaces to width w, centred; longer names are truncated.
+func center(s string, w int) string {
+	if len(s) >= w {
+		return s[:w]
+	}
+	left := (w - len(s)) / 2
+
+	return strings.Repeat(" ", left) + s + strings.Repeat(" ", w-len(s)-left)
+}
+
 // printHeader prints the two header lines of the table output: interface
 // names, then the column titles.
 func printHeader(ifaces []Interface) {
 	for _, i := range ifaces {
-		fmt.Printf("%-20s", i.Name)
+		fmt.Printf("%s ", center(i.Name, 19))
 	}
 	fmt.Println()
 	for range ifaces {
