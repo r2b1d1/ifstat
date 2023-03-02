@@ -120,67 +120,84 @@ func contains(ifaces []Interface, iface Interface) int {
 	return -1
 }
 
+// printHeader prints the two header lines of the table output: interface
+// names, then the column titles.
+func printHeader(ifaces []Interface) {
+	for _, i := range ifaces {
+		fmt.Printf("%-20s", i.Name)
+	}
+	fmt.Println()
+	for range ifaces {
+		fmt.Printf("%9s %9s ", "KB/s in", "KB/s out")
+	}
+	fmt.Println()
+}
+
+// monitorNetDev samples /proc/net/dev every delay seconds and reports the
+// rate of each interface. The interface set is fixed at start: the ones given
+// with -i, or every interface present at that time.
 func monitorNetDev(delay float64, interfaces []string, jsonf bool, stop chan struct{},
 	stopped chan struct{}) {
+	defer close(stopped)
+
+	baseline := readFile()
+	ifaces := []Interface{}
+	if len(interfaces) == 0 {
+		ifaces = baseline
+	} else {
+		for _, name := range interfaces {
+			c := contains(baseline, Interface{Name: name})
+			if c == -1 {
+				log.Printf("ifstat: no such interface: %s", name)
+				continue
+			}
+			ifaces = append(ifaces, baseline[c])
+		}
+	}
+	if len(ifaces) == 0 {
+		log.Print("ifstat: no interface to monitor")
+		return
+	}
+
+	if !jsonf {
+		printHeader(ifaces)
+	}
+
 	ticker := time.NewTicker(time.Duration(delay * float64(time.Second)))
 	defer ticker.Stop()
-	ifaces := []Interface{}
-	filter := len(interfaces) > 0
-	newline := false
-	first := true
-	for _, name := range interfaces {
-		ifaces = append(ifaces, Interface{Name: name})
-	}
 
 	for {
 		select {
 		case <-stop:
 			debug("Stopping net ifaces monitoring")
-			close(stopped)
 			return
 		case <-ticker.C:
 			debug("Getting net ifaces metrics")
 			timestamp := time.Now().Format(time.RFC850)
 			update := readFile()
-			if len(ifaces) > 0 && !jsonf && !first {
-				fmt.Printf("%-30s %-20s %-10s %-10s\n", timestamp, "Interface", "IN", "OUT")
-			}
-			for _, i := range update {
-				debug("%+v", i)
-				c := contains(ifaces, i)
+			for n := range ifaces {
+				cur := &ifaces[n]
+				c := contains(update, *cur)
 				if c == -1 {
-					if !filter {
-						ifaces = append(ifaces, i)
-					}
-				} else if first && filter {
-					// first sample of a filtered interface: baseline only
-					ifaces[c].Bytes = i.Bytes
+					// interface vanished: report zero traffic
+					update = append(update, *cur)
+					c = len(update) - 1
+				}
+				rx := delta(update[c].Bytes.Received, cur.Bytes.Received)
+				tx := delta(update[c].Bytes.Transmitted, cur.Bytes.Transmitted)
+				cur.Bytes = update[c].Bytes
+				if jsonf {
+					cur.Timestamp = timestamp
+					cur.Bitrate.Received = pprint(rx, delay)
+					cur.Bitrate.Transmitted = pprint(tx, delay)
+					b, _ := json.Marshal(cur)
+					fmt.Printf("%s\n", b)
 				} else {
-					ifaces[c].Timestamp = timestamp
-					ifaces[c].Bitrate.Received =
-						pprint(delta(i.Bytes.Received, ifaces[c].Bytes.Received), delay)
-					ifaces[c].Bitrate.Transmitted =
-						pprint(delta(i.Bytes.Transmitted, ifaces[c].Bytes.Transmitted), delay)
-					if jsonf {
-						b, _ := json.Marshal(ifaces[c])
-						fmt.Printf("%s\n", string(b))
-					} else {
-						fmt.Printf("%-30s %-20s %-10s %-10s\n",
-							"",
-							ifaces[c].Name,
-							ifaces[c].Bitrate.Received,
-							ifaces[c].Bitrate.Transmitted,
-						)
-					}
-					ifaces[c].Bytes.Received = i.Bytes.Received
-					ifaces[c].Bytes.Transmitted = i.Bytes.Transmitted
-					newline = true
+					fmt.Printf("%9.2f %9.2f ", float64(rx)/delay/1024, float64(tx)/delay/1024)
 				}
 			}
-			first = false
-			if newline && !jsonf {
+			if !jsonf {
 				fmt.Println()
-				newline = false
 			}
 		}
 	}
