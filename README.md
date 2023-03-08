@@ -13,8 +13,7 @@ usage: ifstat [-h|--help] [-a|--all] [-l|--loopback] [-z|--hide-zero]
               [-n|--no-header] [-t|--timestamp] [-T|--total] [-b|--bits]
               [-q|--quiet] [-v|--version] [-i|--interfaces "<value>"
               [-i|--interfaces "<value>" ...]] [-j|--json] [--debug]
-              [_positionalArg_ifstat_13 "<value>"] [_positionalArg_ifstat_14
-              <integer>]
+              [delay] [count]
 
               A small tool to report interface activity
 
@@ -36,9 +35,9 @@ Arguments:
                                   flag can be repeated
   -j  --json                      output in json format
       --debug                     turn debug messages on
-      --_positionalArg_ifstat_13  seconds between updates, at least 0.1
-                                  (delay[/first delay]). Default: 1. Default: 
-      --_positionalArg_ifstat_14  number of updates before exiting. Default:
+      delay                       seconds between updates, at least 0.1
+                                  (delay[/first delay]). Default: 1
+      count                       number of updates before exiting, 0 means
                                   until interrupted. Default: 0
 ```
 

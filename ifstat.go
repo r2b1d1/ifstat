@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,9 +20,9 @@ import (
 
 const (
 	version    = "dev"
-	minDelay   = 0.1 // seconds, same lower bound as the original ifstat
-	cellWidth  = 20  // width of one interface column (in + out)
-	headerEach = 22  // rows between two repeated headers
+	minDelay   = 0.1
+	cellWidth  = 20
+	headerEach = 22
 )
 
 var DEBUG = false
@@ -43,24 +44,22 @@ type Interface struct {
 	Bitrate   Bitrate `json:"bitrate"`
 }
 
-// config holds the parsed command line.
 type config struct {
-	delay      float64 // seconds between samples
-	firstDelay float64 // seconds before the first sample
-	count      int     // number of samples, 0 means until interrupted
+	delay      float64
+	firstDelay float64
+	count      int
 	names      []string
-	all        bool // -a
-	loopback   bool // -l
-	hideZero   bool // -z
-	noHeader   bool // -n
-	timestamp  bool // -t
-	total      bool // -T
-	bits       bool // -b
-	quiet      bool // -q
-	json       bool // -j
+	all        bool
+	loopback   bool
+	hideZero   bool
+	noHeader   bool
+	timestamp  bool
+	total      bool
+	bits       bool
+	quiet      bool
+	json       bool
 }
 
-// column is one monitored interface. have is true when prev holds a sample.
 type column struct {
 	name string
 	prev Bytes
@@ -79,8 +78,6 @@ func pprint(bytes uint64, delay float64) string {
 	return fmt.Sprintf("%s/s", bytesize.New(float64(bytes)/delay))
 }
 
-// parse reads one interface line of /proc/net/dev. ok is false when the line
-// is malformed.
 func parse(line string) (iface Interface, ok bool) {
 	name, rest, found := strings.Cut(line, ":")
 	if !found {
@@ -105,7 +102,6 @@ func parse(line string) (iface Interface, ok bool) {
 	return iface, true
 }
 
-// delta returns cur-prev, or 0 if the counter went backwards (wrap or reset).
 func delta(cur, prev uint64) uint64 {
 	if cur < prev {
 		return 0
@@ -153,8 +149,6 @@ func contains(ifaces []Interface, iface Interface) int {
 	return -1
 }
 
-// splitNames splits the values of repeated -i flags on commas. A comma can be
-// escaped with a backslash. Empty names are dropped.
 func splitNames(values []string) []string {
 	names := []string{}
 	for _, v := range values {
@@ -182,7 +176,6 @@ func splitNames(values []string) []string {
 	return names
 }
 
-// parseDelay parses "delay[/first]" and enforces the minimum delay.
 func parseDelay(arg string) (delay, first float64, err error) {
 	d, f, hasFirst := strings.Cut(arg, "/")
 	if delay, err = strconv.ParseFloat(d, 64); err != nil || delay < minDelay {
@@ -198,9 +191,6 @@ func parseDelay(arg string) (delay, first float64, err error) {
 	return delay, first, nil
 }
 
-// selectNames decides which interfaces to monitor. Explicit names win;
-// otherwise it is every interface (-a), or the ones that are up and not
-// loopback, plus loopback ones with -l.
 func selectNames(cfg config, present []Interface) []string {
 	if len(cfg.names) > 0 {
 		return cfg.names
@@ -229,7 +219,6 @@ func selectNames(cfg config, present []Interface) []string {
 	return names
 }
 
-// center pads s with spaces to width w, centred; longer names are truncated.
 func center(s string, w int) string {
 	if len(s) >= w {
 		return s[:w]
@@ -239,8 +228,8 @@ func center(s string, w int) string {
 	return strings.Repeat(" ", left) + s + strings.Repeat(" ", w-len(s)-left)
 }
 
-// line assembles a table line from its cells. Without a timestamp column the
-// first two characters (padding) are dropped, as the original ifstat does.
+// Without a timestamp column the two leading padding characters are dropped,
+// as the original ifstat does.
 func line(cfg config, prefix, body string) string {
 	if cfg.timestamp {
 		return prefix + body
@@ -274,8 +263,6 @@ func printHeader(cfg config, cols []column) {
 	}
 }
 
-// monitorNetDev samples /proc/net/dev and prints one row per sample until the
-// context is cancelled or cfg.count samples were printed.
 func monitorNetDev(ctx context.Context, cfg config) {
 	baseline := readFile()
 	cols := []column{}
@@ -299,9 +286,9 @@ func monitorNetDev(ctx context.Context, cfg config) {
 		printHeader(cfg, cols)
 	}
 
-	unit := 1024.0 // KB/s
+	unit := 1024.0
 	if cfg.bits {
-		unit = 1024.0 / 8 // Kbps
+		unit = 1024.0 / 8
 	}
 	wait := cfg.firstDelay
 	last := time.Now()
@@ -364,6 +351,26 @@ func monitorNetDev(ctx context.Context, cfg config) {
 	}
 }
 
+var positionalName = regexp.MustCompile(`_positionalArg_ifstat_\d+`)
+
+var positionalValue = regexp.MustCompile(`(delay|count)\s+("<value>"|<integer>)`)
+
+// prettyUsage gives readable names to the two positional arguments, which
+// argparse names after an internal counter.
+func prettyUsage(text string) string {
+	names := []string{"delay", "count"}
+	seen := map[string]string{}
+	text = positionalName.ReplaceAllStringFunc(text, func(m string) string {
+		if _, ok := seen[m]; !ok {
+			seen[m] = names[len(seen)%len(names)]
+		}
+
+		return seen[m]
+	})
+	text = positionalValue.ReplaceAllString(text, "$1")
+	return strings.NewReplacer("--delay  ", fmt.Sprintf("%-28s", "delay"), "--count  ", fmt.Sprintf("%-28s", "count")).Replace(text)
+}
+
 func main() {
 	parser := argparse.NewParser("ifstat", "A small tool to report interface activity")
 	a := parser.Flag("a", "all", &argparse.Options{
@@ -391,13 +398,16 @@ func main() {
 	dbg := parser.Flag("", "debug", &argparse.Options{
 		Help: "turn debug messages on"})
 	delayArg := parser.StringPositional(&argparse.Options{
-		Default: "",
-		Help:    "seconds between updates, at least 0.1 (delay[/first delay]). Default: 1"})
+		Default: "1",
+		Help:    "seconds between updates, at least 0.1 (delay[/first delay])"})
 	countArg := parser.IntPositional(&argparse.Options{
 		Default: 0,
-		Help:    "number of updates before exiting. Default: until interrupted"})
+		Help:    "number of updates before exiting, 0 means until interrupted"})
+	parser.HelpFunc = func(c *argparse.Command, msg interface{}) string {
+		return prettyUsage(c.Usage(msg))
+	}
 	if err := parser.Parse(os.Args); err != nil {
-		fmt.Print(parser.Usage(err))
+		fmt.Print(prettyUsage(parser.Usage(err)))
 		os.Exit(1)
 	}
 
@@ -411,12 +421,14 @@ func main() {
 		all: *a, loopback: *l, hideZero: *z, noHeader: *n, timestamp: *t,
 		total: *tt, bits: *b, quiet: *q, json: *j,
 	}
-	if *delayArg != "" {
-		var err error
-		if cfg.delay, cfg.firstDelay, err = parseDelay(*delayArg); err != nil {
-			fmt.Fprintf(os.Stderr, "ifstat: %v\n", err)
-			os.Exit(1)
-		}
+	if strings.HasPrefix(*delayArg, "-") {
+		fmt.Fprintf(os.Stderr, "ifstat: unknown option '%s'\n", *delayArg)
+		os.Exit(1)
+	}
+	var err error
+	if cfg.delay, cfg.firstDelay, err = parseDelay(*delayArg); err != nil {
+		fmt.Fprintf(os.Stderr, "ifstat: %v\n", err)
+		os.Exit(1)
 	}
 	if cfg.count < 0 {
 		fmt.Fprintln(os.Stderr, "ifstat: bad count")
