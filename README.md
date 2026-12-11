@@ -51,7 +51,8 @@ make amd64          # or arm / arm64: writes ifstat-linux-<arch>
 scp ifstat-linux-amd64 host:/usr/local/bin/ifstat
 ```
 
-or with Go directly: `go install github.com/r2b1d1/ifstat@latest`.
+Tagged releases (`v*`) carry prebuilt static binaries and a `SHA256SUMS` file.
+Or with Go directly: `go install github.com/r2b1d1/ifstat@latest`.
 
 To check a remote machine, run it over ssh once installed:
 
