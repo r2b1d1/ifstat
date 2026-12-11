@@ -66,7 +66,7 @@ type column struct {
 	have bool
 }
 
-func debug(format string, a ...interface{}) {
+func debug(format string, a ...any) {
 	msg := fmt.Sprintf(format, a...)
 
 	if DEBUG {
