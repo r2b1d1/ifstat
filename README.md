@@ -41,6 +41,35 @@ Arguments:
                                   until interrupted. Default: 0
 ```
 
+## Install
+
+It is a single static binary with no runtime dependencies. Build it (Go 1.27
+or newer) and copy it to the machine you want to inspect:
+
+```sh
+make amd64          # or arm / arm64: writes ifstat-linux-<arch>
+scp ifstat-linux-amd64 host:/usr/local/bin/ifstat
+```
+
+or with Go directly: `go install github.com/r2b1d1/ifstat@latest`.
+
+To check a remote machine, run it over ssh once installed:
+
+```sh
+ssh host ifstat -T 1 10
+```
+
+## Notes
+
 By default it monitors the non-loopback interfaces that are up. Use `-a` for
 every interface, `-l` to add loopback, or `-i eth0,wlan0` to pick them.
 `-j` prints one JSON object per interface and sample instead of the table.
+
+Differences from the original `ifstat`: only the `/proc/net/dev` source is
+supported (no SNMP or other drivers), interface names longer than 19
+characters are truncated instead of widening the column, and `-j` (JSON) and
+`--debug` are additions.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

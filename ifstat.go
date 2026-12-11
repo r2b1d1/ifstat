@@ -18,8 +18,10 @@ import (
 	"time"
 )
 
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
 const (
-	version    = "dev"
 	minDelay   = 0.1
 	cellWidth  = 20
 	headerEach = 22
